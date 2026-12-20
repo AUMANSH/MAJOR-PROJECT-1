@@ -1,70 +1,51 @@
-# Major Project 1
+# Major Project 1 · Computer Vision Evaluation Lab
 
-ABSTRACT 
-With the growing concerns over unauthorized access in secure facilities and organizations, there is a compelling need for an intelligent surveillance system that can detect intruders in real time. This project proposes a hybrid intrusion detection framework combining the speed and efficiency of YOLOv8 (You Only Look Once) for object and face detection with the deep learning capabilities of Convolutional Neural Networks (CNNs) for face classification. The system determines whether a detected individual is an authorized person by comparing the face with a pre-stored facial dataset. If the person is unrecognized (unauthorized), the system immediately triggers an alert mechanism via email or SMS.
+An academic computer vision project with an offline evaluation workflow. Score bounding-box predictions against annotations, measure the precision–recall trade-off, and find which images account for missed or extra detections.
 
-The system is trained and evaluated using CrowdHuman for dense human detection and OpenVGun6 dataset to handle scenarios involving potential threats like firearms. This hybrid approach allows robust classification even in challenging conditions such as varying lighting, occlusion, and crowded scenes. The result is a highly scalable, accurate, and real-time security surveillance solution.
+- `evaluate.py` scores predictions from any detector that exports the JSONL format below. It needs only Python 3.10+.
+- `penn_fudan_baseline.py` reproduces a classical OpenCV HOG baseline on public pedestrian images. A fresh evaluator run does not need a camera, image upload, cloud credentials, or model downloads.
+- `Codeeee.ipynb` and the original report and slides preserve the original coursework. That notebook is experimental; the results below do not validate its models or real-time claims.
 
-Introduction:
-Security is paramount in today's corporate, educational, and defense infrastructures. Conventional security systems often rely on manual monitoring or rule-based motion detection, which are prone to errors and inefficiency. With the increasing sophistication of intruders, there's a need for smarter surveillance — particularly those which can detect and identify intrusions based on faces and behaviors.
+## Verified baseline: Penn–Fudan
 
-This project introduces an AI-powered surveillance system combining YOLOv8 for real-time detection and a CNN for classification. The YOLO module detects faces in video frames, while the CNN verifies if the face matches with a known authorized dataset. If no match is found, an alert is sent via email or SMS through API integration (like Twilio or SMTP).
+This run used the 170 images and 423 instance-mask boxes in the [Penn–Fudan archive](https://www.cis.upenn.edu/~jshi/ped_html/). Ground-truth boxes are the tight bounds of each nonzero mask ID, including supplemental objects present in the masks. Different annotation versions or filtering choices may yield different counts.
 
-By leveraging facial image datasets and YOLO’s object detection, the model captures the frame, extracts the face, and classifies it using a CNN trained on authorized personnel. Alerts are generated based on classification confidence. The model supports real-time processing from CCTV inputs.
+| Score threshold | Precision | Recall | F1 | True positives | Extra detections | Misses |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.40 | 28.3% | 55.1% | 37.4% | 233 | 589 | 190 |
+| 0.60 | 46.9% | 38.8% | 42.4% | 164 | 186 | 259 |
+| 0.80 | 58.2% | 16.8% | 26.1% | 71 | 51 | 352 |
+| 0.90 | 67.5% | 6.4% | 11.7% | 27 | 13 | 396 |
 
-Overview :
+At 0.90, the detector made fewer extra detections but missed 396 of 423 boxes. The HOG margin is mapped to [0,1] for comparison and is **not** a probability. These are dataset-specific baseline numbers, not production performance or validation of identity, intent, or security decisions. Nothing is trained or selected using these results; use a separate dataset for final evaluation if you tune on this one.
 
-Goal: Detect intruders by combining object detection (person/weapon) with behavior analysis; raise an alert if weapon detected or behavior is suspicious. Datasets: CrowdHuman (persons) + OpenImages (Gun/Knife/Rifle). Output: annotated frames + alert status. 
+## Run on your data
 
-We are making this project so that we can able to identify the suspicious behaviour  which is recorded by different kinds of cameras through which we are using this CrowdHuman and Openv6 Images where we are combining these two datasets and converting into YOLO format and likewise we are applying the fusion of LBPH and CNN to classify those behaviours i.e. normal and suspicious. 
+```bash
+python evaluate.py truth.jsonl predictions.jsonl --thresholds 0.4 0.6 0.8 0.9 --iou 0.5 --output reports
+python -m unittest -v
+```
 
-Implementation:
+Use one JSON record per image per file, with matching, unique IDs, even when there are no boxes. Use continuous pixel-edge coordinates `[x1, y1, x2, y2]`, with nonnegative coordinates and positive width and height.
 
-Collect & Prepare Data
-Clone CrowdHuman; unzip images; parse .odgt → YOLO labels.
-FiftyOne: open-images-v6 with classes ["Gun","Knife","Rifle"], max_samples=5000; export images + labels.
-Create YAMLs, 80/20 split; optional 25% sampling.
-Train Detectors (YOLOv8n)
-CrowdHuman: !yolo task=detect mode=train model=yolov8n.pt epochs=36 imgsz=640 batch=16
-OpenImages: !yolo task=detect mode=train model=yolov8n.pt epochs=50 imgsz=640 batch=16
-Run Inference & Crop
-Load best.pt for both models; detect; crop person ROIs.
-Train Hybrid Classifier
-ResNet-18 backbone (frozen optional) + LBPH → fusion → sigmoid.
-Loss: BCEWithLogits; Optim: AdamW; Scheduler: CosineAnnealingLR; WeightedRandomSampler for class balance.
-Decision & Reporting
-Intruder if weapon present or behavior suspicious; save overlays and CSV, emit alert flag.
+Ground truth:
+```json
+{"image_id":"frame-001","boxes":[[12,30,44,96]]}
+```
 
-WORKFLOW :
-<img width="517" height="866" alt="image" src="https://github.com/user-attachments/assets/7bfbcd85-30d3-41b8-b948-282ff2911a42" />
+Predictions:
+```json
+{"image_id":"frame-001","boxes":[{"bbox":[13,30,45,94],"score":0.82}]}
+```
 
-MODEL ARCHITECTURE :
-<img width="1762" height="771" alt="image" src="https://github.com/user-attachments/assets/b843bceb-fd29-4fa1-8b25-7ee99c05eefd" />
+The evaluator matches detections in descending score order, one-to-one within each image, using intersection-over-union. The cutoff is inclusive. It rejects missing image IDs rather than silently treating them as empty predictions. `summary.json` gives micro-averaged precision, recall and F1 by threshold; undefined values are `null`. `per_image.csv` gives the counts behind those metrics. Ground truth should include negatives for meaningful false-positive estimates; this baseline is primarily a positive-image benchmark. Use opaque image IDs when sharing reports.
 
-Data Preprocessing :
+## Reproduce the baseline
 
-Detection (two YOLOv8n models) 
+Download and extract `PennFudanPed.zip` from the dataset page above. Keep images and annotations local; they are not part of this repository.
 
-Person Detector: CrowdHuman (Person): trained 36 epochs; qualitative tests show stable person boxes in validation samples.
-
-Weapon Detector: OpenImages (Weapons): trained 50 epochs; predicted Gun/Knife/Rifle reliably in held-out images.
-
-Inference returns boxes, class, confidence for each frame. 
-
- Behavior Classifier (CNN + LBPH Fusion) 
-
-Backbone: torchvision.models.resnet18 (ImageNet weights, fc=Identity → 512-D). 
-
-LBPH branch: 10-D → FC(64) + ReLU + Dropout. 
-
-Fusion: concat(512,64)=576 → FC(128) → FC(1 logit). 
-
-Transforms: Resize(224), ColorJitter (train), Normalize(ImageNet). 
-
-
-
-
-
-
-
-
+```bash
+python -m pip install -r requirements-baseline.txt
+python penn_fudan_baseline.py /path/to/PennFudanPed scratch
+python evaluate.py scratch/truth.jsonl scratch/predictions.jsonl --thresholds 0.4 0.6 0.8 0.9 --output reports
+```
